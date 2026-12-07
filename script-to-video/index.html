@@ -221,18 +221,29 @@
       return setAttr.call(this, n, /^(src|poster|href)$/i.test(n) ? map(v) : /^style$/i.test(n) ? mapCss(v) : v);
     };
 
+    // Media tags a script inserts as markup (innerHTML) bypass the setters above: map their src/poster when they land
+    const fixMedia = el => ['src', 'poster'].forEach(a => { const v = el.getAttribute && el.getAttribute(a); if (v && !/^(blob|data|https?):/.test(v)) { const r = map(v); if (r !== v) setAttr.call(el, a, r); } });
+    const mediaObs = new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => {
+      if (n.nodeType !== 1 && n.nodeType !== 11) return;
+      if (/^(IMG|VIDEO|SOURCE|AUDIO)$/.test(n.tagName)) fixMedia(n);
+      n.querySelectorAll && n.querySelectorAll('img,video,source,audio').forEach(fixMedia);
+      n.querySelectorAll && n.querySelectorAll('[style*="url("]').forEach(fixStyle);
+    })));
+    const watch = root => {
+      mediaObs.observe(root, { subtree: true, childList: true });
+      styleObs.observe(root, { subtree: true, attributes: true, attributeFilter: ['style'] });
+    };
+    // Custom elements (e.g. the X to video hero demos) render into shadow DOM, which document-level observers can't see
+    const attach = Element.prototype.attachShadow;
+    Element.prototype.attachShadow = function (o) { const r = attach.call(this, o); watch(r); return r; };
+
     document.open();
     document.write(html);
     document.close();
     document.querySelectorAll('[style*="url("]').forEach(fixStyle);
-    styleObs.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['style'] });
-    // Media tags a script inserts as markup (innerHTML) bypass the setters above: map their src/poster when they land
-    const fixMedia = el => ['src', 'poster'].forEach(a => { const v = el.getAttribute && el.getAttribute(a); if (v && !/^(blob|data|https?):/.test(v)) { const r = map(v); if (r !== v) setAttr.call(el, a, r); } });
-    new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => {
-      if (n.nodeType !== 1) return;
-      if (/^(IMG|VIDEO|SOURCE|AUDIO)$/.test(n.tagName)) fixMedia(n);
-      n.querySelectorAll && n.querySelectorAll('img,video,source,audio').forEach(fixMedia);
-    }))).observe(document.documentElement, { subtree: true, childList: true });
+    watch(document.documentElement);
+    // Shadow roots attached before this point already have markup: fix it now
+    document.querySelectorAll('*').forEach(e => { if (e.shadowRoot) { e.shadowRoot.querySelectorAll('img,video,source,audio').forEach(fixMedia); e.shadowRoot.querySelectorAll('[style*="url("]').forEach(fixStyle); } });
   }
 
   async function boot() {
